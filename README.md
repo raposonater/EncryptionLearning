@@ -4,13 +4,23 @@ A local, visible Alice-to-Bob message exchange for learning. This is not a netwo
 
 ## Run it
 
-In the project folder, create a virtual environment and install the dependency:
+Run these commands from the project folder in **Git Bash**. The `.venv` folder already exists on the original machine, so you can use it directly:
+
+```bash
+./.venv/Scripts/python.exe -m pip install -r requirements.txt
+./.venv/Scripts/python.exe start.py
+```
+
+If `.venv` does not exist yet, first run `py -m venv .venv`. Do not rerun that creation command over an existing environment. In Bash, use forward slashes in paths: `./.venv/Scripts/python.exe`.
+
+If your VS Code terminal is **PowerShell**, use:
 
 ```powershell
-py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe start.py
 ```
+
+If the terminal is **WSL Bash** rather than Git Bash, it uses Linux Python. Create a separate `.venv-wsl` with `python3 -m venv .venv-wsl`, then run `.venv-wsl/bin/python -m pip install -r requirements.txt` and `.venv-wsl/bin/python start.py`. The Windows `.venv/Scripts/python.exe` is not a Linux virtual-environment interpreter.
 
 Type a message when prompted. Each run generates Bob's RSA key pair in memory; no key files are saved.
 
