@@ -1,13 +1,14 @@
 """A local, visible hybrid-encryption exchange between Alice and Bob.
 
-Learning simulation only: Bob's public key is handed to Alice inside this
-process. Real hosts must authenticate public keys to prevent impersonation.
+Learning simulation only: Alice pins Bob's public-key fingerprint through a
+trusted setup step inside this process. No real trusted channel is implemented.
 """
 
 import base64
+import hashlib
 import secrets
 
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -24,7 +25,27 @@ def make_bob_keys():
     return private_key, private_key.public_key()
 
 
-def alice_encrypt(message: str, bob_public_key):
+def public_key_fingerprint(public_key) -> bytes:
+    # Encode the public key in a standard, unambiguous binary format before
+    # hashing it. A hash is a compact identifier, not proof of who owns a key.
+    key_bytes = public_key.public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return hashlib.sha256(key_bytes).digest()
+
+
+def verify_bob_key(received_key, trusted_fingerprint: bytes) -> None:
+    # Alice must have obtained this expected fingerprint independently of the
+    # channel carrying received_key (for example, by comparing it with Bob in
+    # person). If both arrive from an attacker, this check proves nothing.
+    actual_fingerprint = public_key_fingerprint(received_key)
+    if not secrets.compare_digest(actual_fingerprint, trusted_fingerprint):
+        raise ValueError("Bob's public key does not match Alice's trusted fingerprint")
+
+def alice_encrypt(message: str, bob_public_key, trusted_fingerprint: bytes):
+    # Verify identity before using the received key to wrap any message key.
+    verify_bob_key(bob_public_key, trusted_fingerprint)
     # UTF-8 converts Python text to bytes. One character can occupy several bytes.
     plaintext = message.encode("utf-8")
 
@@ -71,7 +92,25 @@ def bob_decrypt(wrapped_key, nonce, ciphertext, bob_private_key):
 
 def send_message(message: str) -> None:
     bob_private_key, bob_public_key = make_bob_keys()
-    wrapped_key, nonce, ciphertext = alice_encrypt(message, bob_public_key)
+    # Simulated trusted setup: Alice records Bob's fingerprint before receiving
+    # a key over the channel Mallory could tamper with. Real users would need
+    # an independent way to compare and store this fingerprint.
+    trusted_fingerprint = public_key_fingerprint(bob_public_key)
+    print(f"Alice's trusted Bob fingerprint (SHA-256): {trusted_fingerprint.hex()}")
+
+    # Mallory offers a different public key while claiming it is Bob's.
+    _, mallory_public_key = make_bob_keys()
+    try:
+        alice_encrypt(message, mallory_public_key, trusted_fingerprint)
+    except ValueError as error:
+        print(f"Substituted key rejected: {error}")
+    else:
+        raise AssertionError("A substituted public key was accepted")
+
+    # Bob's real public key matches the fingerprint Alice already trusts.
+    wrapped_key, nonce, ciphertext = alice_encrypt(
+        message, bob_public_key, trusted_fingerprint
+    )
 
     print(f"Alice's message: {message}")
     print("Alice uses Bob's public key to wrap a fresh AES message key.")
@@ -88,6 +127,6 @@ def send_message(message: str) -> None:
 
 if __name__ == "__main__":
     print("Local simulation: Alice -> Bob")
-    print("Bob's public key is trusted inside this program; no network is used.")
+    print("Alice pins Bob's fingerprint in a simulated trusted setup step.")
     print("RSA-OAEP wraps the key; AES-GCM protects the message.\n")
     send_message(input("Message from Alice: "))
