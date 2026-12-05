@@ -14,11 +14,19 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 def as_base64(data: bytes) -> str:
-    """Turn arbitrary bytes into printable text for the simulated wire."""
+    """Encode bytes as Base64 text for display.
+
+    Base64 does not hide the data; it only makes binary output printable.
+    """
     return base64.b64encode(data).decode("ascii")
 
 
 def make_bob_keys():
+    """Create Bob's RSA private key and its matching shareable public key.
+
+    Both keys exist only in memory for this run. Bob must keep the private
+    key; Alice may receive the public key after checking its identity.
+    """
     # Bob keeps the private key. Anyone may receive the matching public key.
     # 65537 and 2048 bits are standard choices for this RSA demonstration.
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -26,6 +34,11 @@ def make_bob_keys():
 
 
 def public_key_fingerprint(public_key) -> bytes:
+    """Return a SHA-256 identifier for a consistently encoded public key.
+
+    Identical keys produce identical fingerprints. The hash does not prove
+    who owns the key; Alice needs a trusted expected value to compare.
+    """
     # Encode the public key in a standard, unambiguous binary format before
     # hashing it. A hash is a compact identifier, not proof of who owns a key.
     key_bytes = public_key.public_bytes(
@@ -36,6 +49,11 @@ def public_key_fingerprint(public_key) -> bytes:
 
 
 def verify_bob_key(received_key, trusted_fingerprint: bytes) -> None:
+    """Stop if the offered key differs from Alice's trusted Bob key.
+
+    Hash the offered key in the same format as the trusted reference, then
+    compare the digests. A mismatch raises ValueError before encryption.
+    """
     # Alice must have obtained this expected fingerprint independently of the
     # channel carrying received_key (for example, by comparing it with Bob in
     # person). If both arrive from an attacker, this check proves nothing.
@@ -44,6 +62,11 @@ def verify_bob_key(received_key, trusted_fingerprint: bytes) -> None:
         raise ValueError("Bob's public key does not match Alice's trusted fingerprint")
 
 def alice_encrypt(message: str, bob_public_key, trusted_fingerprint: bytes):
+    """Verify Bob's key, then build the three parts of Alice's packet.
+
+    Return (RSA-wrapped AES key, nonce, AES-GCM ciphertext with tag). Only
+    the AES key is RSA-encrypted; AES-GCM protects the UTF-8 message.
+    """
     # Verify identity before using the received key to wrap any message key.
     verify_bob_key(bob_public_key, trusted_fingerprint)
     # UTF-8 converts Python text to bytes. One character can occupy several bytes.
@@ -74,6 +97,11 @@ def alice_encrypt(message: str, bob_public_key, trusted_fingerprint: bytes):
 
 
 def bob_decrypt(wrapped_key, nonce, ciphertext, bob_private_key):
+    """Recover and verify Alice's text using Bob's private key.
+
+    RSA-OAEP unwraps the AES key. AES-GCM checks the tag while decrypting;
+    an invalid packet raises an exception instead of returning text.
+    """
     # Only Bob's private key can unwrap the message key, assuming Alice really
     # obtained Bob's authentic public key. The private key never goes on the wire.
     message_key = bob_private_key.decrypt(
@@ -91,6 +119,11 @@ def bob_decrypt(wrapped_key, nonce, ciphertext, bob_private_key):
 
 
 def send_message(message: str) -> None:
+    """Run the original single-process teaching demonstration.
+
+    Show a rejected impostor key and a successful Bob exchange. This
+    function prints the stages but never opens a network connection.
+    """
     bob_private_key, bob_public_key = make_bob_keys()
     # Simulated trusted setup: Alice records Bob's fingerprint before receiving
     # a key over the channel Mallory could tamper with. Real users would need

@@ -21,7 +21,11 @@ MAX_FRAME = 1024 * 1024
 
 
 def receive_exact(connection: socket.socket, count: int) -> bytes:
-    """TCP is a byte stream; one recv call need not return a whole message."""
+    """Read exactly count bytes or fail if the peer disconnects.
+
+    TCP returns chunks of a byte stream, so repeated recv calls are needed
+    even when the sender wrote the bytes in one call.
+    """
     pieces = bytearray()
     while len(pieces) < count:
         part = connection.recv(count - len(pieces))
@@ -32,7 +36,11 @@ def receive_exact(connection: socket.socket, count: int) -> bytes:
 
 
 def send_frame(connection: socket.socket, value: dict) -> None:
-    """Prefix JSON with its byte length so the receiver knows where it ends."""
+    """Send one bounded JSON object as a length-prefixed TCP frame.
+
+    The first four bytes give the UTF-8 payload length in network byte
+    order; sendall handles writes that may otherwise be partial.
+    """
     payload = json.dumps(value).encode("utf-8")
     if len(payload) > MAX_FRAME:
         raise ValueError("Message exceeds the learning demo's size limit")
@@ -40,6 +48,11 @@ def send_frame(connection: socket.socket, value: dict) -> None:
 
 
 def receive_frame(connection: socket.socket) -> dict:
+    """Read one length-prefixed JSON object from the connection.
+
+    Reject frames over the demo limit before allocating their payload,
+    then parse the exact number of bytes advertised by the header.
+    """
     length = struct.unpack("!I", receive_exact(connection, 4))[0]
     if length > MAX_FRAME:
         raise ValueError("Incoming message exceeds the size limit")
@@ -50,15 +63,28 @@ def receive_frame(connection: socket.socket) -> dict:
 
 
 def to_text(data: bytes) -> str:
+    """Encode binary key or ciphertext bytes as Base64 text for JSON.
+
+    This is a transport representation, not encryption.
+    """
     # Base64 makes arbitrary bytes safe to put in JSON; it does not encrypt them.
     return base64.b64encode(data).decode("ascii")
 
 
 def from_text(value: str) -> bytes:
+    """Recover the original bytes from Base64 text in a received packet.
+
+    Invalid Base64 raises an error rather than silently changing data.
+    """
     return base64.b64decode(value, validate=True)
 
 
 def handle_bob(connection: socket.socket, private_key) -> str:
+    """Serve one connected Alice and return her verified message.
+
+    Bob first sends his public key, then reads Alice's encrypted packet.
+    His private key unwraps the AES key used to check and decrypt it.
+    """
     public_key = private_key.public_key()
     public_bytes = public_key.public_bytes(
         encoding=serialization.Encoding.DER,
@@ -80,6 +106,11 @@ def handle_bob(connection: socket.socket, private_key) -> str:
 
 
 def send_from_alice(port: int, trusted_fingerprint: bytes, message: str) -> None:
+    """Connect to Bob and send one encrypted message after key checking.
+
+    Alice loads the offered public key from TCP. The trusted fingerprint
+    comes separately from the caller; a mismatch prevents any packet send.
+    """
     with socket.create_connection((HOST, port), timeout=10) as connection:
         connection.settimeout(10)
         offered = receive_frame(connection)
@@ -103,6 +134,11 @@ def send_from_alice(port: int, trusted_fingerprint: bytes, message: str) -> None
 
 
 def run_bob(port: int) -> None:
+    """Create Bob's temporary identity and listen for one localhost peer.
+
+    Print the fingerprint for Alice to compare through a trusted path,
+    accept one connection, and hand its packet to handle_bob.
+    """
     private_key, public_key = make_bob_keys()
     print(f"Bob's public-key SHA-256 fingerprint: {public_key_fingerprint(public_key).hex()}")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -116,6 +152,11 @@ def run_bob(port: int) -> None:
 
 
 def main() -> None:
+    """Parse the command line and run either Bob's or Alice's role.
+
+    Bob listens on the selected port. Alice must supply a 64-character
+    SHA-256 fingerprint and then enters the message to send.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="role", required=True)
     bob = subcommands.add_parser("bob", help="Listen for one message")
